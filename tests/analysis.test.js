@@ -52,7 +52,8 @@ test('bootstrap CI brackets the mean', () => {
 test('extractRuns exact gains', () => {
   const { runs, dwells, finalDelay } = extractRuns(T(1));
   eq(runs.length, 2);
-  eq(runs[0], { from: 'A', to: 'B', dIn: 60, dOut: 150, gain: 90, causes: ['P1'] });
+  eq(runs[0], { from: 'A', to: 'B', dIn: 60, dOut: 150, gain: 90, sched: 600, causes: ['P1'] });
+  eq(runs[1].sched, 1080);
   eq(runs[1].from, 'B'); eq(runs[1].to, 'C'); eq(runs[1].dIn, 120); eq(runs[1].dOut, 300); eq(runs[1].gain, 180);
   eq(dwells.length, 1); eq(dwells[0].st, 'B'); eq(dwells[0].gain, -30);
   eq(finalDelay, 300);
@@ -162,4 +163,10 @@ test('betaCI brackets beta on noisy seeded data (exact and sampled pair regimes)
     assert(s.betaCI.hi - s.betaCI.lo > 0, 'CI has width');
     approx(s.beta, 0.7, 0.1);
   }
+});
+
+test('sections carry mean scheduled running time', () => {
+  const a = analyseDays([T(1), T(2), T(3)], { B: 10 });
+  eq(a.sections.get('A-B').meanSched, 600);
+  eq(a.sections.get('B-C').meanSched, 1080);
 });

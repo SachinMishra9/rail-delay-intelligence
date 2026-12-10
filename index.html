@@ -63,6 +63,16 @@
     </div>
   </section>
 
+  <section class="band dark-band">
+    <div class="wrap">
+      <p class="eyebrow">Railway design × open data</p>
+      <h2>Where a passing loop would pay back</h2>
+      <p class="lead" id="loopLead">Delay data joined to Väylä's track register shows which single-track intervals are under capacity pressure.</p>
+      <div class="opp-cards" id="homeLoops"></div>
+      <div class="cta-row" style="margin-top:24px"><a class="btn primary" href="#dashboard" data-tab-link="loops">Open passing-loop analysis →</a></div>
+    </div>
+  </section>
+
   <section class="band alt" id="method">
     <div class="wrap">
       <h2>From raw timestamps to a scoped study</h2>
@@ -98,7 +108,7 @@
   </section>
 
   <footer class="foot wrap">
-    Data: Fintraffic / digitraffic.fi, CC BY 4.0 · Map data © OpenStreetMap contributors · All € figures are estimates with editable assumptions.
+    Data: Fintraffic / digitraffic.fi and Väylävirasto rail infrastructure register, CC BY 4.0 · Map data © OpenStreetMap contributors · All € figures are estimates with editable assumptions.
   </footer>
 </main>
 
@@ -115,6 +125,7 @@
     <div class="panel">
       <nav class="tabs" role="tablist" id="tabs">
         <button data-tab="opps" class="on">Opportunities</button>
+        <button data-tab="loops">Passing loops</button>
         <button data-tab="sections">Sections</button>
         <button data-tab="stations">Stations</button>
         <button data-tab="causes">Causes</button>
@@ -124,6 +135,7 @@
         <button data-tab="assumptions">Assumptions</button>
       </nav>
       <section class="tab on" id="tab-opps"></section>
+      <section class="tab" id="tab-loops"></section>
       <section class="tab" id="tab-sections"></section>
       <section class="tab" id="tab-stations"></section>
       <section class="tab" id="tab-causes"></section>
@@ -133,7 +145,7 @@
       <section class="tab" id="tab-assumptions"></section>
     </div>
   </main>
-  <footer class="foot">Data: Fintraffic / digitraffic.fi, CC BY 4.0 · Map data © OpenStreetMap contributors · All € figures are estimates; assumptions are editable.</footer>
+  <footer class="foot">Data: Fintraffic / digitraffic.fi and Väylävirasto rail infrastructure register, CC BY 4.0 · Map data © OpenStreetMap contributors · All € figures are estimates; assumptions are editable.</footer>
 </div>
 <script type="module" src="src/app.js"></script>
 </body>

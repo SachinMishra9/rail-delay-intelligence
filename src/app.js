@@ -3,6 +3,7 @@ import { loadStations, loadLive, loadDay, loadChangedSince, loadCauseNames, curr
 import { analyseDays, costOf, sectionCost, DEFAULT_ASSUMPTIONS } from './analysis.js';
 import { BUILTIN_TEMPLATES, interventionFor, rankOpportunities, summarise, buildPrompt, buildQuestionPrompt, createTemplateStore, getSampler } from './report.js';
 import { toCSV, download, chartPNG, mdToHtml, reportHTML, printReport } from './export.js';
+import { matchSections, loopCandidates, trackSummary, LOOP_DEFAULTS } from './infra.js';
 
 // ---------- helpers ----------
 const $ = s => document.querySelector(s);
@@ -20,6 +21,7 @@ const colorFor = (v, steps) => cssVar(steps.find(([t]) => v < t)[1]);
 const IN_ARTIFACT = location.hostname.endsWith('claude.ai') || location.hostname.endsWith('claudeusercontent.com') || location.protocol === 'blob:';
 const state = {
   stations: new Map(), causeNames: new Map(), analysis: null, assumptions: structuredClone(DEFAULT_ASSUMPTIONS),
+  infra: null, matches: new Map(), matchedFor: null, loops: [], split: null, loopOpts: { ...LOOP_DEFAULTS }, selLoop: null,
   selected: null, live: new Map(), liveVersion: 0, charts: {}, templates: [], store: null, sampler: undefined, lastReport: '',
 };
 const name = c => state.stations.get(c)?.name || c;
@@ -50,6 +52,7 @@ function setTiles() {
 }
 setTiles();
 const sectionLayer = L.layerGroup().addTo(map);
+const loopLayer = L.layerGroup().addTo(map);
 const liveLayer = L.layerGroup().addTo(map);
 
 function drawLegend() {
@@ -170,8 +173,9 @@ $('#days').onchange = runAnalysis;
 function redrawAll() {
   drawLegend();
   if (!state.analysis) return;
+  computeLoops();
   renderHome();
-  renderKPIs(); drawSections(); renderOpps(); renderSections(); renderStations(); renderCauses(); renderWhatIf(); renderHistory(); renderAssumptions();
+  renderKPIs(); renderLoops(); drawLoopMarkers(); drawSections(); renderOpps(); renderSections(); renderStations(); renderCauses(); renderWhatIf(); renderHistory(); renderAssumptions();
   if (state.selected) selectSection(state.selected, false);
 }
 
@@ -209,6 +213,7 @@ function selectSection(key, fly = true) {
       <tr><td>Knock-on leverage</td><td class="n">${num(s.leverage)} min/min</td></tr>
       <tr><td>Shrunk mean created per run</td><td class="n">${num(s.shrunkMean, 0)} s</td></tr>
       <tr><td>Cost of delay created (est.)</td><td class="n"><b>${eur(e)}/day</b></td></tr>
+      ${trackRow(s)}
     </table>
     <div class="chartbox" style="height:180px"><canvas id="fpChart"></canvas></div>
     <div class="chips">${mix}</div>
@@ -522,7 +527,7 @@ async function generate(t) {
   const out = $('#repOut'); out.innerHTML = '<p class="muted">Thinking…</p>';
   $('#genBtn').disabled = true;
   try {
-    const res = await state.sampler(buildPrompt(t, summarise(state.analysis, state.stations, state.assumptions)), {
+    const res = await state.sampler(buildPrompt(t, summarise(state.analysis, state.stations, state.assumptions, loopExtras())), {
       signal: aiAbort.signal, modelTier: 'default', cache: false, onText: ({ text }) => { out.innerHTML = mdToHtml(text); },
     });
     state.lastReport = res.text; renderReport(t.id);
@@ -535,7 +540,7 @@ async function ask() {
   const q = $('#askQ').value.trim(); if (!q || !state.sampler || !state.analysis) return;
   const out = $('#askOut'); out.innerHTML = '<div class="note">Thinking…</div>';
   try {
-    await state.sampler(buildQuestionPrompt(q, summarise(state.analysis, state.stations, state.assumptions)), {
+    await state.sampler(buildQuestionPrompt(q, summarise(state.analysis, state.stations, state.assumptions, loopExtras())), {
       modelTier: 'quick', cache: false, onText: ({ text }) => { out.innerHTML = `<div class="report-out">${mdToHtml(text)}</div>`; },
     });
   } catch (e) { out.innerHTML = `<div class="note">${esc(e.code === 'rate_limited' ? 'Rate limited, try again shortly.' : 'AI error: ' + (e.message || e.code))}</div>`; }
@@ -570,9 +575,18 @@ function renderHome() {
       <div class="fix"><b>${esc(iv.fix)}</b><br>${esc(iv.service)}</div></a>`;
   }).join('');
   document.querySelectorAll('#homeOpps .oc').forEach(el => el.onclick = () => { pendingSelect = el.dataset.key; });
+  if (state.loops.length) {
+    const sp = state.split;
+    if (sp) $('#loopLead').textContent = `Single track is ${pct(sp.single.kmShare)} of Finland's route-km. Joining yesterday's delay to Väylä's track register shows which single-track intervals run close to capacity, amplify delay and would repay a passing loop.`;
+    $('#homeLoops').innerHTML = state.loops.slice(0, 3).map((r, i) => `<a class="oc" href="#dashboard" data-tab-link="loops" data-id="${esc(r.interval.id)}"><span class="rank">0${i + 1} · score ${r.score}</span><h3>${esc(ivName(r.interval))}</h3>
+      <div class="eur">${eur(r.benefitPerYear)}<small> benefit / yr est.</small></div>
+      <div class="chips"><span class="chip">${num(r.interval.km, 1)} km single</span><span class="chip">U ${pct(r.utilisation)}</span><span class="chip">β ${num(r.beta)}</span></div>
+      <div class="fix">Loop near line ${esc(r.interval.line)} ${esc(r.interval.midKm.replace(/^\d+ /, ''))}</div></a>`).join('');
+    document.querySelectorAll('#homeLoops .oc').forEach(el => el.onclick = () => { pendingLoop = el.dataset.id; });
+  }
   startHero();
 }
-let pendingSelect = null;
+let pendingSelect = null, pendingLoop = null;
 
 // Hero: the real network drawn from today's sections, with trains pulsing along the costliest ones.
 let heroRaf;
@@ -625,12 +639,93 @@ function route() {
   document.querySelectorAll('.views a').forEach(a => a.classList.toggle('on', a.dataset.view === v));
   if (v === 'dashboard') {
     cancelAnimationFrame(heroRaf);
-    setTimeout(() => { map.invalidateSize(); if (pendingSelect) { selectSection(pendingSelect); pendingSelect = null; } }, 50);
+    setTimeout(() => { map.invalidateSize(); if (pendingSelect) { selectSection(pendingSelect); pendingSelect = null; } if (pendingLoop) { document.querySelector('#tabs [data-tab=loops]').click(); selectLoop(pendingLoop); pendingLoop = null; } }, 80);
     scrollTo(0, 0);
   } else startHero();
 }
 addEventListener('hashchange', route);
 document.querySelectorAll('[data-tab-link]').forEach(a => a.addEventListener('click', () => setTimeout(() => document.querySelector(`#tabs [data-tab=${a.dataset.tabLink}]`)?.click(), 60)));
+
+// ---------- passing loops (delay × track register) ----------
+function computeLoops() {
+  if (!state.infra || !state.analysis) { state.loops = []; return; }
+  if (state.matchedFor !== state.analysis) {
+    state.matches = matchSections(state.analysis.sections, state.stations, state.infra);
+    state.split = trackSummary(state.analysis, state.matches, state.infra);
+    state.matchedFor = state.analysis;
+  }
+  state.loops = loopCandidates(state.analysis, state.matches, state.infra, state.assumptions, state.stations, state.loopOpts);
+}
+const ivName = iv => `${name(iv.a)} – ${name(iv.b)}`;
+const pct = x => nf0.format(x * 100) + '%';
+function trackRow(s) {
+  const iv = state.matches.get(s.key); if (!iv) return '';
+  const t = iv.tracks === 1 ? '<b style="color:var(--red)">single track</b>' : iv.tracks >= 2 ? `${iv.tracks} tracks` : 'track data n/a';
+  return `<tr><td>Infrastructure (Väylä register)</td><td class="n">${t} · ${num(iv.km, 1)} km · line ${esc(iv.line)}</td></tr>`;
+}
+function loopExtras() {
+  if (!state.loops.length) return {};
+  return {
+    trackSplit: state.split && { singleTrackShareOfRouteKm: Math.round(state.split.single.kmShare * 100) / 100, singleTrackShareOfDelayCreated: Math.round(state.split.single.createdShare * 100) / 100 },
+    passingLoopCandidates: state.loops.slice(0, 6).map(r => ({ interval: ivName(r.interval), line: r.interval.line, location: r.interval.midKm, lengthKm: r.interval.km,
+      trainsPerDay: Math.round(r.trainsPerDay), utilisationPct: Math.round(r.utilisation * 100), beta: r.beta == null ? undefined : Math.round(r.beta * 100) / 100,
+      capacityCauseShare: Math.round(r.capacityShare * 100) / 100, delayCostEURperYear: Math.round(r.eurPerYear), assumedBenefitEURperYear: Math.round(r.benefitPerYear),
+      paybackYears: r.paybackYears == null ? undefined : Math.round(r.paybackYears * 10) / 10, score: r.score })),
+    loopMethod: `Single-track intervals from Väylä's register; utilisation = Σ trains × scheduled running time / ${state.loopOpts.hours} h (UIC 406 guide ≈ ${pct(state.loopOpts.uicLimit)}); benefit assumes a mid-interval loop removes ${pct(state.loopOpts.reduction)} of the interval's delay cost; capex €${state.loopOpts.capex / 1e6}M (rough).`,
+  };
+}
+const PART_COLORS = { utilisation: '--navy', cost: '--red', amplification: '--d2', capacityCauses: '--muted' };
+const PART_LABEL = { utilisation: 'Utilisation vs UIC 406', cost: 'Delay cost', amplification: 'Amplification β', capacityCauses: 'Capacity causes' };
+function renderLoops() {
+  const el = $('#tab-loops'); if (!el) return;
+  if (!state.infra) { el.innerHTML = '<div class="note">Loading the track register…</div>'; return; }
+  const o = state.loopOpts, sp = state.split, list = state.loops.slice(0, 25);
+  el.innerHTML = `<h3>Passing-loop candidates</h3>
+    <p class="lead">Delay sections joined to Väylä's track register by geometry. Single-track intervals are ranked by capacity pressure, delay cost, amplification and capacity-related cause codes. Click one to see where a loop would go.</p>
+    ${sp ? `<div class="split"><div><div class="v">${pct(sp.single.kmShare)}</div><div class="l">of route-km is single track</div></div><div><div class="v">${pct(sp.single.createdShare)}</div><div class="l">of matched delay is created on single track, concentrated in a few intervals</div></div></div>` : ''}
+    <div class="formgrid" style="margin-bottom:10px">
+      <label for="lpRed">Delay removed by a loop</label><div><input type="range" id="lpRed" min="10" max="80" step="5" value="${Math.round(o.reduction * 100)}"> <span id="lpRedV">${pct(o.reduction)}</span></div>
+      <label for="lpCapex">Loop cost (€M)</label><input type="number" id="lpCapex" min="1" step="1" value="${o.capex / 1e6}">
+    </div>
+    <div class="stack-key">${Object.keys(PART_COLORS).map(k => `<span style="--c:${cssVar(PART_COLORS[k])}">${PART_LABEL[k]}</span>`).join('')}</div>
+    <div class="toolbar"><span class="muted">${state.loops.length} single-track intervals with traffic</span><span style="flex:1"></span><button id="lpCsv">⬇ CSV</button></div>
+    ${list.map(r => {
+      const iv = r.interval, over = r.utilisation >= o.uicLimit;
+      return `<div class="loop ${state.selLoop === iv.id ? 'sel' : ''}" data-id="${esc(iv.id)}"><div class="score">${r.score}<small>score</small></div><div>
+        <div class="t">${esc(ivName(iv))}</div>
+        <div class="fix">Line ${esc(iv.line)} · ${esc(iv.midKm)} · ${num(iv.km, 1)} km single track</div>
+        <div class="chips"><span class="chip">${nf0.format(r.trainsPerDay)} trains/day</span><span class="chip ${over ? 'warn' : ''}">U ${pct(r.utilisation)}</span>
+        <span class="chip ${r.beta > 1.05 ? 'amp' : ''}">β ${num(r.beta)}</span><span class="chip">capacity causes ${pct(r.capacityShare)}</span></div>
+        <div class="stack">${Object.entries(r.scoreParts).map(([k, v]) => `<i style="width:${v}%;background:${cssVar(PART_COLORS[k])}" title="${PART_LABEL[k]}: ${v.toFixed(0)}"></i>`).join('')}</div></div>
+        <div class="eur">${eur(r.benefitPerYear)}<small>benefit / yr (est.)</small><small>payback ${r.paybackYears == null ? '–' : nf1.format(r.paybackYears) + ' yrs'}</small></div></div>`;
+    }).join('') || '<div class="note">No single-track intervals matched in this period.</div>'}
+    <div class="note">Utilisation U = trains × scheduled running time over a ${o.hours} h day. On single track each train occupies the whole interval, and UIC 406 guidance puts sustainable daily consumption near ${pct(o.uicLimit)} on mixed-traffic lines. A loop near the midpoint roughly halves occupation time. Benefits are passenger-time estimates only. The next step is a capacity study (UIC 406 compression and timetable simulation) on the top intervals.</div>`;
+  el.querySelectorAll('.loop').forEach(d => d.onclick = () => selectLoop(d.dataset.id));
+  $('#lpRed').oninput = e => { state.loopOpts.reduction = +e.target.value / 100; computeLoops(); renderLoops(); renderHome(); };
+  $('#lpCapex').onchange = e => { state.loopOpts.capex = Math.max(1, +e.target.value) * 1e6; computeLoops(); renderLoops(); renderHome(); };
+  $('#lpCsv').onclick = () => download('passing-loop-candidates.csv', toCSV(state.loops.map(r => ({ interval: ivName(r.interval), from: r.interval.a, to: r.interval.b, line: r.interval.line, location: r.interval.midKm, length_km: r.interval.km,
+    trains_per_day: Math.round(r.trainsPerDay), utilisation: r.utilisation.toFixed(3), beta: r.beta?.toFixed(3) ?? '', capacity_cause_share: r.capacityShare.toFixed(2), delay_cost_eur_per_year: Math.round(r.eurPerYear),
+    benefit_eur_per_year: Math.round(r.benefitPerYear), payback_years: r.paybackYears?.toFixed(1) ?? '', score: r.score }))), 'text/csv');
+}
+let loopHighlight;
+function drawLoopMarkers() {
+  loopLayer.clearLayers(); loopHighlight = null;
+  for (const r of state.loops.slice(0, 10)) {
+    const iv = r.interval;
+    const m = L.marker(iv.mid, { icon: L.divIcon({ className: 'loopmark', html: '<i></i>', iconSize: [20, 20], iconAnchor: [10, 10] }), keyboard: true, title: `Passing-loop candidate: ${ivName(iv)}` });
+    m.bindTooltip(`<b>Loop candidate · score ${r.score}</b><br>${esc(ivName(iv))}<br>${esc(iv.midKm)} · U ${pct(r.utilisation)}`, { direction: 'top', offset: [0, -8] });
+    m.on('click', () => { document.querySelector('#tabs [data-tab=loops]').click(); selectLoop(iv.id); });
+    loopLayer.addLayer(m);
+  }
+}
+function selectLoop(id) {
+  const r = state.loops.find(x => x.interval.id === id); if (!r) return;
+  state.selLoop = id;
+  if (loopHighlight) loopLayer.removeLayer(loopHighlight);
+  loopHighlight = L.polyline(r.interval.geom, { color: cssVar('--red'), weight: 7, opacity: 0.9, dashArray: '2 10', lineCap: 'round' }).addTo(loopLayer);
+  map.flyToBounds(L.latLngBounds(r.interval.geom), { padding: [60, 60], maxZoom: 12, duration: 0.6 });
+  document.querySelectorAll('#tab-loops .loop').forEach(d => d.classList.toggle('sel', d.dataset.id === id));
+}
 
 // ---------- tabs ----------
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => {
@@ -649,6 +744,7 @@ document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => {
     catch { setStatus(e.message, true); $('#tab-opps').innerHTML = `<div class="note">Cannot reach digitraffic.fi: ${esc(e.message)}</div>`; return; }
   }
   if (!state.snapshot) loadCauseNames().then(m => { state.causeNames = m; if (state.analysis) renderCauses(); }).catch(() => { });
+  fetch('data/infra.json').then(r => r.ok ? r.json() : null).then(d => { if (d) { state.infra = d.intervals; if (state.analysis) redrawAll(); } }).catch(() => { });
   initReport().catch(e => console.warn('report init', e));
   startLive();
   runAnalysis();

@@ -60,7 +60,7 @@ export function rankOpportunities(analysis, assumptions, limit = 15) {
 }
 
 /** Compact, number-rounded JSON summary of an analysis for the AI (kept < 8k chars). */
-export function summarise(analysis, stations, assumptions = analysis.assumptions) {
+export function summarise(analysis, stations, assumptions = analysis.assumptions, extras = {}) {
   const name = c => stations.get(c)?.name || c;
   const cost = costOf(analysis, assumptions);
   const days = analysis.kpis.days || 1;
@@ -79,6 +79,7 @@ export function summarise(analysis, stations, assumptions = analysis.assumptions
         alphaSec: r1(s.alpha), beta: r2(s.beta), betaCI95: s.betaCI ? [r2(s.betaCI.lo), r2(s.betaCI.hi)] : undefined,
         leverage: r2(s.leverage), eurPerDay: Math.round(eurPerDay), causes: s.causeMix, suggestedFix: iv.fix, swecoService: iv.service };
     }),
+    ...extras,
     method: 'Delay decomposition per run; robust Theil–Sen d_out=α+β·d_in per section; bootstrap 95% CI (B=200); empirical-Bayes shrinkage; knock-on leverage Σ∏β (cap 3).',
   };
 }

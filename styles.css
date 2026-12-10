@@ -207,3 +207,32 @@ textarea { width: 100%; resize: vertical; }
 }
 @media (max-width: 520px) { .pipeline, .opp-cards { grid-template-columns: 1fr; } .hero-inner { padding-block: 48px 28px; } .formgrid { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
+
+/* passing loops */
+.dark-band { background: var(--ink); color: var(--paper); border-bottom: 0; }
+.dark-band .lead { color: color-mix(in srgb, var(--paper) 70%, transparent); }
+.dark-band .opp-cards { border-top-color: var(--paper); }
+.dark-band .oc + .oc { border-left-color: color-mix(in srgb, var(--paper) 20%, transparent); }
+.dark-band .chip { background: color-mix(in srgb, var(--paper) 12%, transparent); color: var(--paper); }
+.dark-band .fix, .dark-band .oc .eur small { color: color-mix(in srgb, var(--paper) 65%, transparent); }
+.dark-band .oc { color: var(--paper); }
+.loop { padding: 14px 0; border-top: 1px solid var(--rule); cursor: pointer; display: grid; grid-template-columns: 52px 1fr auto; gap: 12px; align-items: start; }
+.loop:hover .t { color: var(--red); }
+.loop.sel { background: var(--paper-2); }
+.score { font-size: 22px; font-weight: 800; letter-spacing: -0.03em; color: var(--red); line-height: 1; font-variant-numeric: tabular-nums; }
+.score small { display: block; font-size: 10px; color: var(--muted); font-weight: 600; letter-spacing: .05em; text-transform: uppercase; margin-top: 3px; }
+.loop .t { font-weight: 700; font-size: 15px; }
+.loop .eur { font-weight: 800; text-align: right; font-variant-numeric: tabular-nums; font-size: 16px; }
+.loop .eur small { display: block; color: var(--muted); font-weight: 500; font-size: 11px; }
+.stack { display: flex; height: 6px; border-radius: 3px; overflow: hidden; margin-top: 8px; background: var(--paper-3); max-width: 320px; }
+.stack i { display: block; height: 100%; }
+.stack-key { display: flex; gap: 12px; flex-wrap: wrap; font-size: 11px; color: var(--muted); margin: 4px 0 10px; }
+.stack-key span::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; background: var(--c); vertical-align: 0; }
+.chip.warn { background: var(--red-wash); color: var(--red-ink); }
+.split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 2px solid var(--ink); margin-bottom: 14px; }
+.split > div { padding: 12px 16px 12px 0; }
+.split > div + div { padding-left: 16px; border-left: 1px solid var(--rule); }
+.split .v { font-size: 26px; font-weight: 800; letter-spacing: -0.03em; }
+.split .l { font-size: 12px; color: var(--muted); }
+.loopmark { background: none; border: 0; }
+.loopmark i { display: block; width: 14px; height: 14px; transform: rotate(45deg); background: var(--paper); border: 3px solid var(--red); border-radius: 2px; box-shadow: 0 1px 6px rgba(0,0,0,.3); }

@@ -118,10 +118,10 @@ export function extractRuns(train) {
       if (lastArr && lastArr.st === row.stationShortCode) {
         dwells.push({ st: row.stationShortCode, gain: d - lastArr.d, causes: codesOf(row) });
       }
-      pending = { st: row.stationShortCode, d };
+      pending = { st: row.stationShortCode, d, t: Date.parse(row.scheduledTime) };
     } else if (row.type === 'ARRIVAL') {
       if (pending) {
-        runs.push({ from: pending.st, to: row.stationShortCode, dIn: pending.d, dOut: d, gain: d - pending.d, causes: codesOf(row) });
+        runs.push({ from: pending.st, to: row.stationShortCode, dIn: pending.d, dOut: d, gain: d - pending.d, sched: (Date.parse(row.scheduledTime) - pending.t) / 1000, causes: codesOf(row) });
         pending = null;
       }
       lastArr = { st: row.stationShortCode, d };
@@ -206,10 +206,10 @@ export function analyseDays(trains, opts = {}) {
       let s = sections.get(key);
       if (!s) sections.set(key, s = {
         key, from: r.from, to: r.to, n: 0, created: 0, recovered: 0, createdByCat: {}, causeMix: {},
-        alpha: null, beta: null, betaCI: null, shrunkMean: 0, leverage: 0, eur: 0, eurPerDay: 0,
+        alpha: null, beta: null, betaCI: null, shrunkMean: 0, leverage: 0, eur: 0, eurPerDay: 0, schedSum: 0, meanSched: 0,
         geometry: { from: r.from, to: r.to }, _xs: [], _ys: [],
       });
-      s.n++; s._xs.push(r.dIn); s._ys.push(r.dOut);
+      s.n++; s._xs.push(r.dIn); s._ys.push(r.dOut); s.schedSum += r.sched;
       if (r.gain > 0) { s.created += r.gain; s.createdByCat[cat] = (s.createdByCat[cat] || 0) + r.gain; createdRun += r.gain; }
       else { s.recovered -= r.gain; recoveredRun -= r.gain; }
       countCauses(r.causes, s.causeMix);
@@ -225,6 +225,7 @@ export function analyseDays(trains, opts = {}) {
 
   // Per-section transfer function with bootstrap CI.
   const all = [...sections.values()];
+  for (const s of all) s.meanSched = s.n ? s.schedSum / s.n : 0;
   for (const s of all) {
     if (s.n >= MIN_N_FOR_BETA) {
       const fit = theilSen(s._xs, s._ys, THEIL_SEN_MAX_PAIRS);
